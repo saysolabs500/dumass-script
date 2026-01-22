@@ -1,0 +1,638 @@
+--[[
+    Enhanced Blade Ball Script
+    UI: Rayfield
+    Features: Auto Parry, Spam Parry, Triggerbot, Player Modifications
+]]
+
+-- Security Check
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+-- Services
+local Players = game:GetService('Players')
+local RunService = game:GetService('RunService')
+local UserInputService = game:GetService('UserInputService')
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+local TweenService = game:GetService('TweenService')
+local Workspace = game:GetService('Workspace')
+local Stats = game:GetService('Stats')
+local ContextActionService = game:GetService('ContextActionService')
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+-- Variables
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Configuration
+local Config = {
+    AutoParry = {
+        Enabled = false,
+        Accuracy = 100,
+        RandomAccuracy = false,
+        CurveType = "Camera",
+        InfinityDetection = false,
+        PhantomDetection = false,
+        Keypress = false,
+        CooldownProtection = false,
+        AutoAbility = false
+    },
+    SpamParry = {
+        Enabled = false,
+        Threshold = 2.5,
+        Keypress = false
+    },
+    ManualSpam = {
+        Enabled = false,
+        Keypress = false
+    },
+    Triggerbot = {
+        Enabled = false,
+        InfinityDetection = false,
+        Keypress = false
+    },
+    LobbyAutoParry = {
+        Enabled = false,
+        Accuracy = 100,
+        RandomAccuracy = false,
+        Keypress = false
+    },
+    Player = {
+        Strafe = false,
+        StrafeSpeed = 36,
+        Spinbot = false,
+        SpinSpeed = 1,
+        FOV = false,
+        FOVValue = 70,
+        Cosmetics = false,
+        Fly = false,
+        FlySpeed = 50
+    },
+    HitSound = {
+        Enabled = false,
+        Volume = 6,
+        Sound = "Medal"
+    }
+}
+
+-- State Variables
+local Connections = {}
+local Parries = 0
+local Parried = false
+local Training_Parried = false
+local TriggerbotParried = false
+local Phantom = false
+local Infinity = false
+local CosmeticsActive = false
+local firstParryFired = false
+local Last_Parry = 0
+local Closest_Entity = nil
+
+-- Utility Functions
+local function GetPing()
+    return Stats.Network.ServerStatsItem['Data Ping']:GetValue()
+end
+
+local function GetBall()
+    for _, Ball in ipairs(Workspace.Balls:GetChildren()) do
+        if Ball:GetAttribute('realBall') then
+            Ball.CanCollide = false
+            return Ball
+        end
+    end
+    return nil
+end
+
+local function GetBalls()
+    local Balls = {}
+    for _, Instance in pairs(Workspace.Balls:GetChildren()) do
+        if Instance:GetAttribute('realBall') then
+            Instance.CanCollide = false
+            table.insert(Balls, Instance)
+        end
+    end
+    return Balls
+end
+
+local function GetLobbyBall()
+    for _, Instance in pairs(Workspace.TrainingBalls:GetChildren()) do
+        if Instance:GetAttribute("realBall") then
+            return Instance
+        end
+    end
+    return nil
+end
+
+local function GetClosestPlayer()
+    local MaxDistance = math.huge
+    local FoundEntity = nil
+    
+    for _, Entity in pairs(Workspace.Alive:GetChildren()) do
+        if tostring(Entity) ~= tostring(Player.Name) then
+            if Entity.PrimaryPart then
+                local Distance = Player:DistanceFromCharacter(Entity.PrimaryPart.Position)
+                if Distance < MaxDistance then
+                    MaxDistance = Distance
+                    FoundEntity = Entity
+                end
+            end
+        end
+    end
+    
+    Closest_Entity = FoundEntity
+    return FoundEntity
+end
+
+-- Parry System
+local Parry_Key
+local PropertyChangeOrder = {}
+
+-- Find Parry Key
+for _, connection in pairs(getconnections(Player.PlayerGui.Hotbar.Block.Activated)) do
+    if connection and connection.Function and not iscclosure(connection.Function) then
+        for _, upvalue in pairs(getupvalues(connection.Function)) do
+            if type(upvalue) == "function" then
+                Parry_Key = getupvalue(getupvalue(upvalue, 2), 17)
+            end
+        end
+    end
+end
+
+-- Find Hash Values
+local HashOne, HashTwo, HashThree
+for _, Value in next, getgc() do
+    if typeof(Value) == "function" and islclosure(Value) and debug.info(Value, "s"):find("SwordsController") then
+        if debug.info(Value, "l") == 276 then
+            HashOne = getconstant(Value, 62)
+            HashTwo = getconstant(Value, 64)
+            HashThree = getconstant(Value, 65)
+        end
+    end
+end
+
+-- Find Remotes
+for _, Object in next, game:GetDescendants() do
+    if Object:IsA("RemoteEvent") and string.find(Object.Name, "\n") then
+        Object.Changed:Once(function()
+            table.insert(PropertyChangeOrder, Object)
+        end)
+    end
+end
+
+repeat task.wait() until #PropertyChangeOrder == 3
+
+local ShouldPlayerJump = PropertyChangeOrder[1]
+local MainRemote = PropertyChangeOrder[2]
+local GetOpponentPosition = PropertyChangeOrder[3]
+
+-- Parry Function
+local function ExecuteParry(...)
+    ShouldPlayerJump:FireServer(HashOne, Parry_Key, ...)
+    MainRemote:FireServer(HashTwo, Parry_Key, ...)
+    GetOpponentPosition:FireServer(HashThree, Parry_Key, ...)
+end
+
+-- Parry Data Generator
+local function GetParryData(ParryType)
+    GetClosestPlayer()
+    
+    local Camera = Workspace.CurrentCamera
+    local Vector2MouseLocation
+    local Events = {}
+    
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        Vector2MouseLocation = {Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2}
+    else
+        local MouseLocation = UserInputService:GetMouseLocation()
+        Vector2MouseLocation = {MouseLocation.X, MouseLocation.Y}
+    end
+    
+    for _, v in pairs(Workspace.Alive:GetChildren()) do
+        if v ~= Character then
+            local worldPos = v.PrimaryPart.Position
+            local screenPos = Camera:WorldToScreenPoint(worldPos)
+            Events[tostring(v)] = screenPos
+        end
+    end
+    
+    if ParryType == 'Camera' then
+        return {0, Camera.CFrame, Events, Vector2MouseLocation}
+    elseif ParryType == 'Backwards' then
+        local BackDir = Camera.CFrame.LookVector * -10000
+        BackDir = Vector3.new(BackDir.X, 0, BackDir.Z)
+        return {0, CFrame.new(Camera.CFrame.Position, Camera.CFrame.Position + BackDir), Events, Vector2MouseLocation}
+    elseif ParryType == 'Straight' then
+        if Closest_Entity then
+            return {0, CFrame.new(HumanoidRootPart.Position, Closest_Entity.PrimaryPart.Position), Events, Vector2MouseLocation}
+        end
+    elseif ParryType == 'Random' then
+        return {0, CFrame.new(Camera.CFrame.Position, Vector3.new(math.random(-4000, 4000), math.random(-4000, 4000), math.random(-4000, 4000))), Events, Vector2MouseLocation}
+    end
+    
+    return {0, Camera.CFrame, Events, Vector2MouseLocation}
+end
+
+local function PerformParry(ParryType)
+    local ParryData = GetParryData(ParryType)
+    
+    if not firstParryFired then
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, nil)
+        firstParryFired = true
+    else
+        ExecuteParry(ParryData[1], ParryData[2], ParryData[3], ParryData[4])
+    end
+    
+    if Parries > 7 then return false end
+    
+    Parries += 1
+    task.delay(0.5, function()
+        if Parries > 0 then Parries -= 1 end
+    end)
+end
+
+-- Load Rayfield UI
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "Celestia | Blade Ball",
+    LoadingTitle = "Celestia Hub",
+    LoadingSubtitle = "by Enhanced",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "CelestiaHub",
+        FileName = "BladeBall"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "noinvitelink",
+        RememberJoins = true
+    },
+    KeySystem = false
+})
+
+-- Tabs
+local BlatantTab = Window:CreateTab("⚔️ Blatant", 4483362458)
+local PlayerTab = Window:CreateTab("👤 Player", 4483362458)
+local MiscTab = Window:CreateTab("⚙️ Misc", 4483362458)
+
+-- Blatant Section
+local AutoParrySection = BlatantTab:CreateSection("Auto Parry")
+
+local AutoParryToggle = BlatantTab:CreateToggle({
+    Name = "Auto Parry",
+    CurrentValue = false,
+    Flag = "AutoParry",
+    Callback = function(Value)
+        Config.AutoParry.Enabled = Value
+        
+        if Value then
+            Connections['AutoParry'] = RunService.PreSimulation:Connect(function()
+                local Balls = GetBalls()
+                
+                for _, Ball in pairs(Balls) do
+                    if not Ball then return end
+                    
+                    local Zoomies = Ball:FindFirstChild('zoomies')
+                    if not Zoomies then return end
+                    
+                    Ball:GetAttributeChangedSignal('target'):Once(function()
+                        Parried = false
+                    end)
+                    
+                    if Parried then return end
+                    
+                    local BallTarget = Ball:GetAttribute('target')
+                    local Velocity = Zoomies.VectorVelocity
+                    local Distance = (HumanoidRootPart.Position - Ball.Position).Magnitude
+                    local Speed = Velocity.Magnitude
+                    local Ping = GetPing() / 10
+                    local PingThreshold = math.clamp(Ping / 10, 5, 17)
+                    
+                    local cappedSpeedDiff = math.min(math.max(Speed - 9.5, 0), 650)
+                    local speed_divisor_base = 2.4 + cappedSpeedDiff * 0.002
+                    local effectiveMultiplier = Config.AutoParry.Accuracy / 100
+                    
+                    if Config.AutoParry.RandomAccuracy then
+                        effectiveMultiplier = 0.7 + (math.random(1, 100) - 1) * (0.35 / 99)
+                    end
+                    
+                    local speed_divisor = speed_divisor_base * effectiveMultiplier
+                    local ParryAccuracy = PingThreshold + math.max(Speed / speed_divisor, 9.5)
+                    
+                    if BallTarget == tostring(Player.Name) and Distance <= ParryAccuracy then
+                        if Config.AutoParry.Keypress then
+                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, nil)
+                        else
+                            PerformParry(Config.AutoParry.CurveType)
+                        end
+                        
+                        Last_Parry = os.clock()
+                        Parried = true
+                    end
+                end
+            end)
+        else
+            if Connections['AutoParry'] then
+                Connections['AutoParry']:Disconnect()
+                Connections['AutoParry'] = nil
+            end
+        end
+    end,
+})
+
+local AccuracySlider = BlatantTab:CreateSlider({
+    Name = "Parry Accuracy",
+    Range = {1, 100},
+    Increment = 1,
+    Suffix = "%",
+    CurrentValue = 100,
+    Flag = "ParryAccuracy",
+    Callback = function(Value)
+        Config.AutoParry.Accuracy = Value
+    end,
+})
+
+local CurveDropdown = BlatantTab:CreateDropdown({
+    Name = "Curve Type",
+    Options = {"Camera", "Straight", "Backwards", "Random"},
+    CurrentOption = "Camera",
+    Flag = "CurveType",
+    Callback = function(Option)
+        Config.AutoParry.CurveType = Option
+    end,
+})
+
+local RandomAccuracyToggle = BlatantTab:CreateToggle({
+    Name = "Random Accuracy",
+    CurrentValue = false,
+    Flag = "RandomAccuracy",
+    Callback = function(Value)
+        Config.AutoParry.RandomAccuracy = Value
+    end,
+})
+
+local KeypressToggle = BlatantTab:CreateToggle({
+    Name = "Keypress Mode",
+    CurrentValue = false,
+    Flag = "Keypress",
+    Callback = function(Value)
+        Config.AutoParry.Keypress = Value
+    end,
+})
+
+local PhantomToggle = BlatantTab:CreateToggle({
+    Name = "Phantom Detection",
+    CurrentValue = false,
+    Flag = "PhantomDetection",
+    Callback = function(Value)
+        Config.AutoParry.PhantomDetection = Value
+    end,
+})
+
+-- Spam Parry Section
+local SpamSection = BlatantTab:CreateSection("Spam Parry")
+
+local SpamToggle = BlatantTab:CreateToggle({
+    Name = "Auto Spam Parry",
+    CurrentValue = false,
+    Flag = "SpamParry",
+    Callback = function(Value)
+        Config.SpamParry.Enabled = Value
+        
+        if Value then
+            Connections['SpamParry'] = RunService.PreSimulation:Connect(function()
+                local Ball = GetBall()
+                if not Ball then return end
+                
+                local Zoomies = Ball:FindFirstChild('zoomies')
+                if not Zoomies then return end
+                
+                GetClosestPlayer()
+                
+                local Distance = Player:DistanceFromCharacter(Ball.Position)
+                
+                if Distance <= 30 and Parries > Config.SpamParry.Threshold then
+                    if Config.SpamParry.Keypress then
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+                    else
+                        PerformParry(Config.AutoParry.CurveType)
+                    end
+                end
+            end)
+        else
+            if Connections['SpamParry'] then
+                Connections['SpamParry']:Disconnect()
+                Connections['SpamParry'] = nil
+            end
+        end
+    end,
+})
+
+local ThresholdSlider = BlatantTab:CreateSlider({
+    Name = "Parry Threshold",
+    Range = {1, 5},
+    Increment = 0.1,
+    Suffix = "",
+    CurrentValue = 2.5,
+    Flag = "ParryThreshold",
+    Callback = function(Value)
+        Config.SpamParry.Threshold = Value
+    end,
+})
+
+-- Player Section
+local StrafeSection = PlayerTab:CreateSection("Movement")
+
+local StrafeToggle = PlayerTab:CreateToggle({
+    Name = "Strafe",
+    CurrentValue = false,
+    Flag = "Strafe",
+    Callback = function(Value)
+        Config.Player.Strafe = Value
+        
+        if Value then
+            Connections['Strafe'] = RunService.PreSimulation:Connect(function()
+                if Humanoid then
+                    Humanoid.WalkSpeed = Config.Player.StrafeSpeed
+                end
+            end)
+        else
+            if Humanoid then
+                Humanoid.WalkSpeed = 36
+            end
+            if Connections['Strafe'] then
+                Connections['Strafe']:Disconnect()
+                Connections['Strafe'] = nil
+            end
+        end
+    end,
+})
+
+local StrafeSpeedSlider = PlayerTab:CreateSlider({
+    Name = "Strafe Speed",
+    Range = {36, 200},
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = 36,
+    Flag = "StrafeSpeed",
+    Callback = function(Value)
+        Config.Player.StrafeSpeed = Value
+    end,
+})
+
+local SpinbotToggle = PlayerTab:CreateToggle({
+    Name = "Spinbot",
+    CurrentValue = false,
+    Flag = "Spinbot",
+    Callback = function(Value)
+        Config.Player.Spinbot = Value
+        
+        if Value then
+            Connections['Spinbot'] = RunService.Heartbeat:Connect(function()
+                if HumanoidRootPart then
+                    HumanoidRootPart.CFrame = HumanoidRootPart.CFrame * CFrame.Angles(0, math.rad(Config.Player.SpinSpeed), 0)
+                end
+            end)
+        else
+            if Connections['Spinbot'] then
+                Connections['Spinbot']:Disconnect()
+                Connections['Spinbot'] = nil
+            end
+        end
+    end,
+})
+
+local SpinSpeedSlider = PlayerTab:CreateSlider({
+    Name = "Spin Speed",
+    Range = {1, 100},
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = 1,
+    Flag = "SpinSpeed",
+    Callback = function(Value)
+        Config.Player.SpinSpeed = Value
+    end,
+})
+
+-- Visual Section
+local VisualSection = PlayerTab:CreateSection("Visual")
+
+local FOVToggle = PlayerTab:CreateToggle({
+    Name = "Field of View",
+    CurrentValue = false,
+    Flag = "FOV",
+    Callback = function(Value)
+        Config.Player.FOV = Value
+        local Camera = Workspace.CurrentCamera
+        
+        if Value then
+            Connections['FOV'] = RunService.RenderStepped:Connect(function()
+                Camera.FieldOfView = Config.Player.FOVValue
+            end)
+        else
+            Camera.FieldOfView = 70
+            if Connections['FOV'] then
+                Connections['FOV']:Disconnect()
+                Connections['FOV'] = nil
+            end
+        end
+    end,
+})
+
+local FOVSlider = PlayerTab:CreateSlider({
+    Name = "FOV Value",
+    Range = {50, 120},
+    Increment = 1,
+    Suffix = "°",
+    CurrentValue = 70,
+    Flag = "FOVValue",
+    Callback = function(Value)
+        Config.Player.FOVValue = Value
+    end,
+})
+
+-- Misc Section
+local HitSoundSection = MiscTab:CreateSection("Hit Sounds")
+
+local HitSoundFolder = Instance.new("Folder", Workspace)
+HitSoundFolder.Name = "HitSoundUtility"
+
+local HitSound = Instance.new('Sound', HitSoundFolder)
+HitSound.Volume = 6
+
+local HitSoundIds = {
+    Medal = "rbxassetid://6607336718",
+    Fatality = "rbxassetid://6607113255",
+    Skeet = "rbxassetid://6607204501",
+    Bubble = "rbxassetid://6534947588",
+    Laser = "rbxassetid://7837461331"
+}
+
+local HitSoundToggle = MiscTab:CreateToggle({
+    Name = "Hit Sounds",
+    CurrentValue = false,
+    Flag = "HitSound",
+    Callback = function(Value)
+        Config.HitSound.Enabled = Value
+    end,
+})
+
+local HitSoundVolume = MiscTab:CreateSlider({
+    Name = "Volume",
+    Range = {0, 10},
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = 6,
+    Flag = "HitSoundVolume",
+    Callback = function(Value)
+        Config.HitSound.Volume = Value
+        HitSound.Volume = Value
+    end,
+})
+
+local HitSoundDropdown = MiscTab:CreateDropdown({
+    Name = "Sound",
+    Options = {"Medal", "Fatality", "Skeet", "Bubble", "Laser"},
+    CurrentOption = "Medal",
+    Flag = "HitSoundType",
+    Callback = function(Option)
+        Config.HitSound.Sound = Option
+        HitSound.SoundId = HitSoundIds[Option]
+    end,
+})
+
+-- Hit Sound Event
+ReplicatedStorage.Remotes.ParrySuccess.OnClientEvent:Connect(function()
+    if Config.HitSound.Enabled then
+        HitSound:Play()
+    end
+end)
+
+-- Infinity Ball Detection
+ReplicatedStorage.Remotes.InfinityBall.OnClientEvent:Connect(function(a, b)
+    Infinity = b or false
+end)
+
+-- Phantom Detection
+ReplicatedStorage.Remotes.Phantom.OnClientEvent:Connect(function(a, b)
+    Phantom = (b.Name == tostring(Player.Name))
+end)
+
+-- Ball Cleanup
+Workspace.Balls.ChildRemoved:Connect(function()
+    Parries = 0
+    Parried = false
+    Phantom = false
+end)
+
+-- Notifications
+Rayfield:Notify({
+    Title = "Celestia Hub",
+    Content = "Script loaded successfully!",
+    Duration = 5,
+    Image = 4483362458,
+})
+
+print("Celestia Hub - Blade Ball | Loaded Successfully")
