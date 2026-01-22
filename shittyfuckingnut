@@ -96,30 +96,81 @@ local function GetPing()
 end
 
 local function GetBall()
+    -- Check deathmatch balls
     for _, Ball in ipairs(Workspace.Balls:GetChildren()) do
         if Ball:GetAttribute('realBall') then
             Ball.CanCollide = false
             return Ball
         end
     end
+    
+    -- Check training/lobby balls
+    if Workspace:FindFirstChild("TrainingBalls") then
+        for _, Ball in ipairs(Workspace.TrainingBalls:GetChildren()) do
+            if Ball:GetAttribute("realBall") then
+                Ball.CanCollide = false
+                return Ball
+            end
+        end
+    end
+    
+    -- Check any other ball containers
+    for _, Container in ipairs(Workspace:GetChildren()) do
+        if Container:IsA("Folder") and (Container.Name:lower():find("ball") or Container.Name:lower():find("practice")) then
+            for _, Ball in ipairs(Container:GetChildren()) do
+                if Ball:GetAttribute("realBall") or Ball.Name:lower():find("ball") then
+                    Ball.CanCollide = false
+                    return Ball
+                end
+            end
+        end
+    end
+    
     return nil
 end
 
 local function GetBalls()
     local Balls = {}
+    
+    -- Get deathmatch balls
     for _, Instance in pairs(Workspace.Balls:GetChildren()) do
         if Instance:GetAttribute('realBall') then
             Instance.CanCollide = false
             table.insert(Balls, Instance)
         end
     end
+    
+    -- Get training/lobby balls
+    if Workspace:FindFirstChild("TrainingBalls") then
+        for _, Instance in pairs(Workspace.TrainingBalls:GetChildren()) do
+            if Instance:GetAttribute("realBall") then
+                Instance.CanCollide = false
+                table.insert(Balls, Instance)
+            end
+        end
+    end
+    
+    -- Get any other ball containers
+    for _, Container in ipairs(Workspace:GetChildren()) do
+        if Container:IsA("Folder") and (Container.Name:lower():find("ball") or Container.Name:lower():find("practice")) then
+            for _, Ball in ipairs(Container:GetChildren()) do
+                if Ball:GetAttribute("realBall") or Ball.Name:lower():find("ball") then
+                    Ball.CanCollide = false
+                    table.insert(Balls, Ball)
+                end
+            end
+        end
+    end
+    
     return Balls
 end
 
 local function GetLobbyBall()
-    for _, Instance in pairs(Workspace.TrainingBalls:GetChildren()) do
-        if Instance:GetAttribute("realBall") then
-            return Instance
+    if Workspace:FindFirstChild("TrainingBalls") then
+        for _, Instance in pairs(Workspace.TrainingBalls:GetChildren()) do
+            if Instance:GetAttribute("realBall") then
+                return Instance
+            end
         end
     end
     return nil
@@ -256,9 +307,9 @@ end
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
-    Name = "Celestia | Blade Ball",
-    LoadingTitle = "Celestia Hub",
-    LoadingSubtitle = "by Enhanced",
+    Name = "big cum nut",
+    LoadingTitle = "fuck my ass cum nut",
+    LoadingSubtitle = "by nigSaysoLabs",
     ConfigurationSaving = {
         Enabled = true,
         FolderName = "CelestiaHub",
@@ -281,7 +332,7 @@ local MiscTab = Window:CreateTab("⚙️ Misc", 4483362458)
 local AutoParrySection = BlatantTab:CreateSection("Auto Parry")
 
 local AutoParryToggle = BlatantTab:CreateToggle({
-    Name = "Auto Parry",
+    Name = "Auto Parry (Universal)",
     CurrentValue = false,
     Flag = "AutoParry",
     Callback = function(Value)
@@ -321,6 +372,7 @@ local AutoParryToggle = BlatantTab:CreateToggle({
                     local speed_divisor = speed_divisor_base * effectiveMultiplier
                     local ParryAccuracy = PingThreshold + math.max(Speed / speed_divisor, 9.5)
                     
+                    -- Universal parry - works in all game modes
                     if BallTarget == tostring(Player.Name) and Distance <= ParryAccuracy then
                         if Config.AutoParry.Keypress then
                             VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, nil)
@@ -333,11 +385,25 @@ local AutoParryToggle = BlatantTab:CreateToggle({
                     end
                 end
             end)
+            
+            Rayfield:Notify({
+                Title = "Auto Parry",
+                Content = "Universal Auto Parry enabled for all game modes!",
+                Duration = 3,
+                Image = 4483362458,
+            })
         else
             if Connections['AutoParry'] then
                 Connections['AutoParry']:Disconnect()
                 Connections['AutoParry'] = nil
             end
+            
+            Rayfield:Notify({
+                Title = "Auto Parry",
+                Content = "Auto Parry disabled",
+                Duration = 3,
+                Image = 4483362458,
+            })
         end
     end,
 })
@@ -620,12 +686,32 @@ ReplicatedStorage.Remotes.Phantom.OnClientEvent:Connect(function(a, b)
     Phantom = (b.Name == tostring(Player.Name))
 end)
 
--- Ball Cleanup
-Workspace.Balls.ChildRemoved:Connect(function()
-    Parries = 0
-    Parried = false
-    Phantom = false
+-- Ball Cleanup - Universal for all game modes
+Workspace.ChildAdded:Connect(function(child)
+    if child.Name == "Balls" or child.Name == "TrainingBalls" or child.Name:lower():find("ball") then
+        child.ChildRemoved:Connect(function()
+            Parries = 0
+            Parried = false
+            Phantom = false
+        end)
+    end
 end)
+
+if Workspace:FindFirstChild("Balls") then
+    Workspace.Balls.ChildRemoved:Connect(function()
+        Parries = 0
+        Parried = false
+        Phantom = false
+    end)
+end
+
+if Workspace:FindFirstChild("TrainingBalls") then
+    Workspace.TrainingBalls.ChildRemoved:Connect(function()
+        Parries = 0
+        Parried = false
+        Phantom = false
+    end)
+end
 
 -- Notifications
 Rayfield:Notify({
